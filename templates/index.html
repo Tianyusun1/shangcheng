@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>京东销售数据智能分析系统</title>
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.14/dist/vue.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/element-ui/lib/theme-chalk/index.css">
+    <script src="https://unpkg.com/element-ui/lib/index.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+    <style>
+        body, html { margin: 0; padding: 0; height: 100%; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f0f2f5; }
+        #app { height: 100%; }
+        .auth-bg { height: 100%; display: flex; justify-content: center; align-items: center; background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%); }
+        .auth-card { width: 380px; padding: 30px; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); text-align: center; }
+        .sys-header { background-color: #0f172a; color: #fff; display: flex; justify-content: space-between; align-items: center; padding: 0 20px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        .sys-aside { background-color: #1e293b; min-height: calc(100vh - 60px); }
+        .el-menu { border-right: none; }
+        .sys-main { padding: 20px; height: calc(100vh - 60px); overflow-y: auto; }
+        .card-box { background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 2px 12px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .chart { width: 100%; height: 350px; }
+        .chart-tall { width: 100%; height: 450px; }
+    </style>
+</head>
+<body>
+    <div id="app">
+        <div v-if="!currentUser" class="auth-bg">
+            <el-card class="auth-card">
+                <h2>{{ isLoginMode ? '系统登录' : '新用户注册' }}</h2>
+                <el-form :model="authForm" style="margin-top: 20px;">
+                    <el-form-item><el-input prefix-icon="el-icon-user" v-model="authForm.username" placeholder="请输入账号"></el-input></el-form-item>
+                    <el-form-item><el-input prefix-icon="el-icon-lock" v-model="authForm.password" type="password" placeholder="请输入密码"></el-input></el-form-item>
+                    <el-button type="primary" style="width: 100%;" @click="handleAuth" :loading="loading">{{ isLoginMode ? '登 录' : '注 册' }}</el-button>
+                    <p style="text-align: right; margin-top: 10px;"><el-link @click="isLoginMode = !isLoginMode">{{ isLoginMode ? '去注册' : '去登录' }}</el-link></p>
+                </el-form>
+            </el-card>
+        </div>
+
+        <el-container v-else>
+            <el-header class="sys-header" height="60px">
+                <div style="font-size: 20px; font-weight: bold;"><i class="el-icon-data-board"></i> 京东智能数据爬取与可视化中台</div>
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <el-avatar :size="32" :src="currentUser.avatar"></el-avatar>
+                    <span style="font-size: 15px;">{{ currentUser.username }}</span>
+                    <el-button type="text" style="color:#f56c6c; margin-left: 10px;" @click="currentUser = null">退出</el-button>
+                </div>
+            </el-header>
+
+            <el-container>
+                <el-aside width="200px" class="sys-aside">
+                    <el-menu :default-active="activeMenu" background-color="#1e293b" text-color="#cbd5e1" active-text-color="#38bdf8" @select="handleMenuSelect">
+                        <el-menu-item index="dashboard"><i class="el-icon-pie-chart"></i> 数据可视化大屏</el-menu-item>
+                        <el-menu-item index="spider"><i class="el-icon-discover"></i> 爬虫任务中心</el-menu-item>
+                        <el-menu-item index="sales"><i class="el-icon-s-operation"></i> 数据管理 (CRUD)</el-menu-item>
+                        <el-menu-item index="profile"><i class="el-icon-user"></i> 个人信息与头像</el-menu-item>
+                    </el-menu>
+                </el-aside>
+
+                <el-main class="sys-main">
+
+<div v-show="activeMenu === 'dashboard'">
+    <div class="card-box" style="display: flex; align-items: center; gap: 15px; background: #e0f2fe; padding: 15px;">
+        <span style="font-weight: bold; color:#0369a1;"><i class="el-icon-data-line"></i> 战情指挥中心：</span>
+        <el-input v-model="dashKeyword" placeholder="输入关键词" style="width: 250px;" clearable></el-input>
+        <el-button type="primary" icon="el-icon-monitor" @click="initCharts">刷新全景矩阵</el-button>
+    </div>
+
+    <el-row :gutter="15" style="margin-bottom: 20px;">
+        <el-col :span="6"><div class="card-box" style="text-align:center; background:#fff1f0; border-top:4px solid #f5222d;">
+            <div style="color:#8c8c8c; font-size:14px;">全网预估总销售额 (GMV)</div>
+            <div style="font-size:28px; font-weight:bold; color:#cf1322; margin-top:10px;">¥ {{ formatNum(dashboardData.kpis?.total_rev) }}</div>
+        </div></el-col>
+        <el-col :span="6"><div class="card-box" style="text-align:center; background:#f6ffed; border-top:4px solid #52c41a;">
+            <div style="color:#8c8c8c; font-size:14px;">总销量 (件)</div>
+            <div style="font-size:28px; font-weight:bold; color:#389e0d; margin-top:10px;">{{ formatNum(dashboardData.kpis?.total_sales) }}</div>
+        </div></el-col>
+        <el-col :span="6"><div class="card-box" style="text-align:center; background:#e6f7ff; border-top:4px solid #1890ff;">
+            <div style="color:#8c8c8c; font-size:14px;">行业平均客单价</div>
+            <div style="font-size:28px; font-weight:bold; color:#096dd9; margin-top:10px;">¥ {{ formatNum(dashboardData.kpis?.avg_price) }}</div>
+        </div></el-col>
+        <el-col :span="6"><div class="card-box" style="text-align:center; background:#f9f0ff; border-top:4px solid #722ed1;">
+            <div style="color:#8c8c8c; font-size:14px;">监控店铺数 / SKU数</div>
+            <div style="font-size:28px; font-weight:bold; color:#531dab; margin-top:10px;">{{ dashboardData.kpis?.shop_count }} / {{ dashboardData.kpis?.sku_count }}</div>
+        </div></el-col>
+    </el-row>
+
+    <el-row :gutter="15">
+        <el-col :span="8"><div class="card-box"><div id="c1_topRev" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c2_topSales" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c3_botRev" class="chart"></div></div></el-col>
+    </el-row>
+
+    <el-row :gutter="15">
+        <el-col :span="8"><div class="card-box"><div id="c4_shopRevPie" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c5_shopSalesRing" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c6_shopSkuBar" class="chart"></div></div></el-col>
+    </el-row>
+
+    <el-row :gutter="15">
+        <el-col :span="8"><div class="card-box"><div id="c7_priceBandRev" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c8_priceBandSales" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c9_priceBandSku" class="chart"></div></div></el-col>
+    </el-row>
+
+    <el-row :gutter="15">
+        <el-col :span="12"><div class="card-box"><div id="c10_scatter" style="height: 400px; width: 100%;"></div></div></el-col>
+        <el-col :span="12"><div class="card-box"><div id="c11_shopRadar" style="height: 400px; width: 100%;"></div></div></el-col>
+    </el-row>
+
+    <el-row :gutter="15">
+        <el-col :span="8"><div class="card-box"><div id="c12_keywordComp" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c13_funnel" class="chart"></div></div></el-col>
+        <el-col :span="8"><div class="card-box"><div id="c14_shopAvgPrice" class="chart"></div></div></el-col>
+    </el-row>
+
+</div>
+                    <div v-show="activeMenu === 'spider'">
+                        <div class="card-box">
+                            <h2>🕷️ 启动动态爬虫</h2>
+                            <el-form :inline="true">
+                                <el-form-item label="抓取关键词："><el-input v-model="spiderForm.keyword" placeholder="商品名称"></el-input></el-form-item>
+                                <el-form-item label="抓取页数："><el-input-number v-model="spiderForm.pages" :min="1" :max="10"></el-input-number></el-form-item>
+                                <el-form-item><el-button type="danger" icon="el-icon-video-play" @click="startSpider">提交爬取任务</el-button></el-form-item>
+                                <el-form-item><el-button icon="el-icon-refresh" @click="fetchSpiderList">刷新记录</el-button></el-form-item>
+                            </el-form>
+                        </div>
+                        <div class="card-box">
+                            <h4>爬虫任务记录表</h4>
+                            <el-table :data="spiderList" border size="small">
+                                <el-table-column prop="id" label="任务ID" width="80"></el-table-column>
+                                <el-table-column prop="keyword" label="关键字"></el-table-column>
+                                <el-table-column prop="pages" label="抓取页数"></el-table-column>
+                                <el-table-column prop="status" label="状态">
+                                    <template slot-scope="scope">
+                                        <el-tag :type="scope.row.status==='已完成'?'success':'warning'">{{scope.row.status}}</el-tag>
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="create_time" label="提交时间"></el-table-column>
+                            </el-table>
+                        </div>
+                    </div>
+
+                    <div v-show="activeMenu === 'sales'" class="card-box">
+                        <div style="display: flex; gap: 15px; margin-bottom: 20px;">
+                            <el-input v-model="listQuery.keyword" placeholder="按商品名/关键词搜索" style="width: 250px;" clearable @clear="fetchGoodsList"></el-input>
+                            <el-button type="primary" icon="el-icon-search" @click="fetchGoodsList">搜索数据</el-button>
+                            <el-button type="success" icon="el-icon-plus" @click="openDialog('add')">新增商品数据</el-button>
+                        </div>
+                        <el-table :data="goodsList" border v-loading="tableLoading" size="small">
+                            <el-table-column prop="keyword" label="归属关键词" width="100"></el-table-column>
+                            <el-table-column prop="sku_id" label="SKU" width="120"></el-table-column>
+                            <el-table-column prop="product_name" label="商品名称" show-overflow-tooltip></el-table-column>
+                            <el-table-column prop="shop_name" label="店铺名称" width="180" show-overflow-tooltip></el-table-column>
+                            <el-table-column prop="price" label="价格(¥)" width="80"></el-table-column>
+                            <el-table-column prop="estimated_sales" label="预估销量" width="100"></el-table-column>
+                            <el-table-column prop="estimated_revenue" label="总销售额(¥)" width="120"></el-table-column>
+                            <el-table-column label="操作" width="140" align="center">
+                                <template slot-scope="scope">
+                                    <el-button type="text" size="small" @click="openDialog('edit', scope.row)">编辑</el-button>
+                                    <el-button type="text" size="small" style="color:red;" @click="handleDelete(scope.row.id)">删除</el-button>
+                                </template>
+                            </el-table-column>
+                        </el-table>
+                        <div style="margin-top: 20px; text-align: right;">
+                            <el-pagination background layout="total, sizes, prev, pager, next"
+                                :total="listQuery.total" :current-page="listQuery.page" :page-sizes="[10, 20, 50]"
+                                @current-change="handlePageChange" @size-change="handleSizeChange">
+                            </el-pagination>
+                        </div>
+                    </div>
+
+                    <div v-show="activeMenu === 'profile'" class="card-box">
+                        <h2>👤 个人信息与头像管理</h2>
+                        <div style="display: flex; gap: 40px; margin-top: 30px;">
+                            <div style="text-align: center; border: 1px dashed #dcdfe6; padding: 20px; border-radius: 10px; min-width: 200px;">
+                                <el-avatar :size="120" :src="currentUser ? currentUser.avatar : ''"></el-avatar>
+                                <div style="margin-top: 20px;">
+                                    <el-button type="primary" size="small" @click="avatarDialogVisible = true" style="margin-bottom: 10px; width: 120px;">上传本地头像</el-button><br>
+                                    <el-button type="danger" size="small" plain @click="deleteAvatar" style="width: 120px; margin-left: 0;">重置为默认</el-button>
+                                </div>
+                            </div>
+                            <div style="line-height: 2.5; font-size: 16px;">
+                                <p><strong>UID：</strong> 1000{{ currentUser ? currentUser.id : '' }}</p>
+                                <p><strong>登录账号：</strong> <el-tag>{{ currentUser ? currentUser.username : '' }}</el-tag></p>
+                                <p><strong>系统角色：</strong> 平台数据分析师</p>
+                                <p><strong>注册状态：</strong> 正常</p>
+                            </div>
+                        </div>
+                    </div>
+
+                </el-main>
+            </el-container>
+        </el-container>
+
+        <el-dialog :title="dialogType==='add' ? '新增商品数据' : '编辑商品数据'" :visible.sync="dialogVisible" width="500px">
+            <el-form :model="formData" label-width="90px">
+                <el-form-item label="关键词"><el-input v-model="formData.keyword"></el-input></el-form-item>
+                <el-form-item label="SKU ID"><el-input v-model="formData.sku_id"></el-input></el-form-item>
+                <el-form-item label="商品名称"><el-input v-model="formData.product_name"></el-input></el-form-item>
+                <el-form-item label="所属店铺"><el-input v-model="formData.shop_name"></el-input></el-form-item>
+                <el-form-item label="单价"><el-input v-model="formData.price" type="number"></el-input></el-form-item>
+                <el-form-item label="预估销量"><el-input v-model="formData.estimated_sales" type="number"></el-input></el-form-item>
+            </el-form>
+            <span slot="footer"><el-button @click="dialogVisible = false">取消</el-button><el-button type="primary" @click="submitForm">确定保存</el-button></span>
+        </el-dialog>
+
+        <el-dialog title="上传本地头像" :visible.sync="avatarDialogVisible" width="400px" center>
+            <el-upload
+                drag
+                :action="apiUrl + '/api/user/avatar/upload'"
+                :data="{ id: currentUser ? currentUser.id : '' }"
+                :show-file-list="false"
+                :on-success="handleAvatarSuccess"
+                :before-upload="beforeAvatarUpload"
+                style="text-align: center;">
+                <i class="el-icon-upload"></i>
+                <div class="el-upload__text">将本地图片拖到此处，或<em>点击上传</em></div>
+                <div class="el-upload__tip" slot="tip">只能上传 JPG/PNG 格式图片，且不超过 5MB</div>
+            </el-upload>
+            <span slot="footer"><el-button @click="avatarDialogVisible = false">关 闭</el-button></span>
+        </el-dialog>
+
+    </div>
+
+    <script>
+        new Vue({
+            el: '#app',
+            data: {
+                apiUrl: 'http://127.0.0.1:5000',
+                currentUser: null, isLoginMode: true, loading: false,
+                authForm: { username: '', password: '' },
+                activeMenu: 'dashboard',
+                dashKeyword: '', chartsInit: false,
+                spiderForm: { keyword: '', pages: 1 }, spiderList: [],
+                listQuery: { page: 1, limit: 10, keyword: '', total: 0 },
+                goodsList: [], tableLoading: false, dialogVisible: false, dialogType: 'add',
+                formData: { id: null, keyword: '', sku_id: '', product_name: '', shop_name: '', price: 0, estimated_sales: 0 },
+                avatarDialogVisible: false,
+                dashboardData: {},
+            },
+            filters: {
+    // 可选，不过我们在 methods 里写个 formatNum 更方便
+},
+            methods: {
+                handleAuth() {
+                    let endpoint = this.isLoginMode ? '/api/login' : '/api/register';
+                    this.loading = true;
+                    axios.post(this.apiUrl + endpoint, this.authForm).then(res => {
+                        this.loading = false;
+                        if(res.data.code === 200) {
+                            this.$message.success(res.data.msg);
+                            if(this.isLoginMode) { this.currentUser = res.data.data; this.$nextTick(() => this.initCharts()); }
+                            else { this.isLoginMode = true; }
+                        } else { this.$message.error(res.data.msg); }
+                    }).catch(()=> { this.loading = false; this.$message.error("网络错误"); });
+                },
+                handleMenuSelect(index) {
+                    this.activeMenu = index;
+                    if(index === 'dashboard') this.$nextTick(() => this.initCharts());
+                    if(index === 'spider') this.fetchSpiderList();
+                    if(index === 'sales') this.fetchGoodsList();
+                },
+
+                // ====== 本地头像上传与重置 ======
+                beforeAvatarUpload(file) {
+                    const isImage = file.type === 'image/jpeg' || file.type === 'image/png';
+                    const isLt5M = file.size / 1024 / 1024 < 5;
+                    if (!isImage) this.$message.error('上传头像图片只能是 JPG/PNG 格式!');
+                    if (!isLt5M) this.$message.error('上传头像图片大小不能超过 5MB!');
+                    return isImage && isLt5M;
+                },
+                handleAvatarSuccess(res, file) {
+                    if (res.code === 200) {
+                        this.currentUser.avatar = res.avatar; // 实时更新右上角和个人中心头像
+                        this.$message.success(res.msg);
+                        this.avatarDialogVisible = false;
+                    } else {
+                        this.$message.error(res.msg);
+                    }
+                },
+                deleteAvatar() {
+                    this.$confirm('确认删除当前头像，恢复系统默认吗？', '提示').then(() => {
+                        axios.post(this.apiUrl + '/api/user/avatar', { id: this.currentUser.id, action: 'delete' }).then(res => {
+                            if(res.data.code === 200) {
+                                this.currentUser.avatar = res.data.avatar;
+                                this.$message.success(res.data.msg);
+                            }
+                        });
+                    });
+                },
+
+                // ====== 8 大图表渲染 ======
+formatNum(num) {
+    if (!num) return '0';
+    return Number(num).toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+},
+initCharts() {
+    axios.get(this.apiUrl + '/api/sales/dashboard?keyword=' + this.dashKeyword).then(res => {
+        if(res.data.code === 200) {
+            let d = res.data.data;
+            this.dashboardData = d; // 绑定给 KPI 视图
+
+            // 封装通用配置
+            const commonTitle = (t) => ({ text: t, left: 'center', textStyle: { fontSize: 14 } });
+            const shortName = (name, len=6) => name ? name.substring(0, len) + '..' : '';
+
+            // 1. TOP 销售额柱状图
+            echarts.init(document.getElementById('c1_topRev')).setOption({
+                title: commonTitle('🏆 爆款单品销售额 TOP10'), tooltip: { trigger: 'axis' },
+                xAxis: { data: d.top_revenue.map(i => shortName(i.product_name)), axisLabel:{rotate:30} },
+                yAxis: { name: '销售额' },
+                series: [{ type: 'bar', data: d.top_revenue.map(i => i.value), itemStyle:{color:'#f43f5e', borderRadius: [4,4,0,0]} }]
+            });
+
+            // 2. TOP 销量条形图
+            echarts.init(document.getElementById('c2_topSales')).setOption({
+                title: commonTitle('🔥 爆款单品总销量 TOP10'), tooltip: { trigger: 'axis' },
+                xAxis: { type: 'value' },
+                yAxis: { type: 'category', data: d.top_sales.map(i => shortName(i.product_name,8)).reverse() },
+                series: [{ type: 'bar', data: d.top_sales.map(i => i.value).reverse(), itemStyle:{color:'#10b981', borderRadius: [0,4,4,0]} }]
+            });
+
+            // 3. 滞销产品警报 (Bottom 10)
+            echarts.init(document.getElementById('c3_botRev')).setOption({
+                title: commonTitle('⚠️ 滞销/尾部单品预警 (销售额后10)'), tooltip: { trigger: 'axis' },
+                xAxis: { data: d.bottom_revenue.map(i => shortName(i.product_name)), axisLabel:{rotate:30} },
+                yAxis: { name: '销售额' },
+                series: [{ type: 'line', areaStyle:{}, data: d.bottom_revenue.map(i => i.value), itemStyle:{color:'#94a3b8'} }]
+            });
+
+            // 4. 店铺销售额 玫瑰图
+            echarts.init(document.getElementById('c4_shopRevPie')).setOption({
+                title: commonTitle('🏪 核心店铺吸金占比 (GMV玫瑰图)'), tooltip: { trigger: 'item' },
+                series: [{ type: 'pie', roseType: 'area', radius: [15, '70%'], data: d.shop_rev_dist }]
+            });
+
+            // 5. 店铺销量 环形图
+            echarts.init(document.getElementById('c5_shopSalesRing')).setOption({
+                title: commonTitle('📦 核心店铺走货量占比 (销量环形)'), tooltip: { trigger: 'item' },
+                series: [{ type: 'pie', radius: ['40%', '70%'], data: d.shop_sales_dist, itemStyle:{borderRadius: 5} }]
+            });
+
+            // 6. 店铺铺货量 (SKU数) 瀑布图
+            echarts.init(document.getElementById('c6_shopSkuBar')).setOption({
+                title: commonTitle('🏬 店铺铺货量/商品数对比'), tooltip: { trigger: 'axis' },
+                xAxis: { data: d.shop_sku_count.map(i => shortName(i.name)), axisLabel:{rotate:30} }, yAxis: {},
+                series: [{ type: 'bar', data: d.shop_sku_count.map(i => i.value), itemStyle:{color:'#8b5cf6'} }]
+            });
+
+            // 7. 价格带 - 销售额贡献
+            echarts.init(document.getElementById('c7_priceBandRev')).setOption({
+                title: commonTitle('💰 各价格带 销售额 贡献率'), tooltip: { trigger: 'item' },
+                series: [{ type: 'pie', radius: '60%', data: d.price_bands.map(i=>({name:i.name, value:i.rev_val})) }]
+            });
+
+            // 8. 价格带 - 销量贡献
+            echarts.init(document.getElementById('c8_priceBandSales')).setOption({
+                title: commonTitle('🏷️ 各价格带 销量 贡献率'), tooltip: { trigger: 'item' },
+                series: [{ type: 'pie', radius: '60%', data: d.price_bands.map(i=>({name:i.name, value:i.sales_val})) }]
+            });
+
+            // 9. 价格带 - SKU竞争拥挤度
+            echarts.init(document.getElementById('c9_priceBandSku')).setOption({
+                title: commonTitle('⚔️ 各价格带 竞争拥挤度 (SKU数)'), tooltip: { trigger: 'axis' },
+                xAxis: { type:'value' }, yAxis: { type:'category', data: d.price_bands.map(i=>i.name) },
+                series: [{ type: 'bar', data: d.price_bands.map(i=>i.sku_val), itemStyle:{color:'#fb923c'} }]
+            });
+
+            // 10. 高阶：量价关系气泡矩阵 (散点图增强)
+            echarts.init(document.getElementById('c10_scatter')).setOption({
+                title: commonTitle('🌌 量价矩阵分析 (X:价格 Y:销量 气泡大小:销售额)'),
+                tooltip: { formatter: p => `${p.value[3]}<br/>价格: ${p.value[0]}元<br/>销量: ${p.value[1]}件` },
+                xAxis: { name: '单价(元)', scale: true }, yAxis: { name: '销量(件)', scale: true },
+                series: [{
+                    type: 'scatter',
+                    symbolSize: val => Math.max(Math.min(val[2]/1000000, 30), 5), // 根据销售额缩放气泡
+                    itemStyle: { color: '#0ea5e9', opacity: 0.6 },
+                    data: d.scatter_data.map(i => [i.price, i.estimated_sales, i.estimated_revenue, i.product_name])
+                }]
+            });
+
+            // 11. 高阶：头部店铺综合实力雷达图
+            let topShops = d.shop_rev_dist.slice(0, 3).map(i=>i.name); // 取前三名店铺
+            echarts.init(document.getElementById('c11_shopRadar')).setOption({
+                title: commonTitle('🛡️ 头部店铺综合实力雷达对抗'), tooltip: {},
+                radar: { indicator: [{name:'销售额', max: d.shop_rev_dist[0]?.value}, {name:'销量', max: d.shop_sales_dist[0]?.value}, {name:'铺货数', max: d.shop_sku_count[0]?.value}, {name:'客单价', max: d.shop_avg_price[0]?.value}] },
+                series: [{ type: 'radar', data: topShops.map((shop, idx) => ({
+                    name: shortName(shop, 10),
+                    value: [
+                        d.shop_rev_dist.find(x=>x.name===shop)?.value || 0,
+                        d.shop_sales_dist.find(x=>x.name===shop)?.value || 0,
+                        d.shop_sku_count.find(x=>x.name===shop)?.value || 0,
+                        d.shop_avg_price.find(x=>x.name===shop)?.value || 0,
+                    ]
+                }))}]
+            });
+
+            // 12. 宏观：关键词品类横向对比 (组合图)
+            echarts.init(document.getElementById('c12_keywordComp')).setOption({
+                title: commonTitle('📊 搜索关键词大盘对比 (如:华为 vs 小米)'), tooltip: { trigger: 'axis' },
+                xAxis: { data: d.keyword_compare.map(i=>i.name) }, yAxis: [{name:'销售额', type:'value'}, {name:'均价', type:'value', inverse:true}],
+                series: [
+                    { name:'总销售额', type:'bar', data: d.keyword_compare.map(i=>i.rev) },
+                    { name:'平均均价', type:'line', yAxisIndex:1, data: d.keyword_compare.map(i=>i.price) }
+                ]
+            });
+
+            // 13. 全链路漏斗
+            echarts.init(document.getElementById('c13_funnel')).setOption({
+                title: commonTitle('🔽 全平台转化漏斗模拟'), tooltip: { trigger: 'item' },
+                series: [{ type: 'funnel', left: '10%', width: '80%', sort: 'desc', label: { position: 'inside' }, data: d.funnel_data }]
+            });
+
+            // 14. 店铺均价趋势折线
+            echarts.init(document.getElementById('c14_shopAvgPrice')).setOption({
+                title: commonTitle('📈 核心店铺客单价梯度'), tooltip: { trigger: 'axis' },
+                xAxis: { data: d.shop_avg_price.map(i => shortName(i.name)), axisLabel:{rotate:30} }, yAxis: {},
+                series: [{ type: 'line', smooth: true, data: d.shop_avg_price.map(i => i.value), itemStyle:{color:'#f59e0b'} }]
+            });
+            // ... [接在你原有的 c14_shopAvgPrice 代码下面] ...
+
+// 15. 矩形树图：核心单品销售额矩阵
+echarts.init(document.getElementById('c15_treemap')).setOption({
+    title: commonTitle('🔲 核心大单品销售额矩阵 (Treemap)'),
+    tooltip: { formatter: '{b}: ¥{c}' },
+    series: [{ type: 'treemap', width: '90%', height: '80%', roam: false,
+        data: d.treemap_data.map(i => ({name: shortName(i.name, 12), value: i.value}))
+    }]
+});
+
+// 16. 阶梯瀑布图：店铺 GMV 累计贡献
+let baseData = []; let sumData = []; let total = 0;
+d.shop_rev_dist.forEach(item => {
+    baseData.push(total);
+    sumData.push(item.value);
+    total += item.value;
+});
+echarts.init(document.getElementById('c16_waterfall')).setOption({
+    title: commonTitle('🌊 核心店铺 GMV 累计份额瀑布图'),
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+    xAxis: { data: d.shop_rev_dist.map(i=>shortName(i.name)), axisLabel:{rotate:30} }, yAxis: { show: false },
+    series: [
+        { type: 'bar', stack: 'Total', itemStyle: { borderColor: 'transparent', color: 'transparent' }, data: baseData },
+        { type: 'bar', stack: 'Total', itemStyle: { color: '#0ea5e9' }, data: sumData }
+    ]
+});
+
+// 17. 对称条形图：店铺均价 vs 销量 剪刀差
+echarts.init(document.getElementById('c17_bidirectional')).setOption({
+    title: commonTitle('⚖️ 店铺对冲分析：均价(红) vs 销量(绿)'),
+    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, formatter: p => p[0].axisValue + '<br/>均价: ¥' + Math.abs(p[0].value) + '<br/>销量: ' + p[1].value },
+    grid: { left: '3%', right: '4%', bottom: '5%', containLabel: true },
+    xAxis: [{ type: 'value', show: false }],
+    yAxis: [{ type: 'category', data: d.shop_bi_data.map(i=>shortName(i.name)) }],
+    series: [
+        { name: '均价', type: 'bar', stack: 'Total', itemStyle:{color:'#f43f5e'}, data: d.shop_bi_data.map(i=> -(i.price||0)) },
+        { name: '销量', type: 'bar', stack: 'Total', itemStyle:{color:'#10b981'}, data: d.shop_bi_data.map(i=> i.sales) }
+    ]
+});
+
+// 18. 仪表盘：行业单品爆发指数
+let top1Val = d.top_revenue[0] ? d.top_revenue[0].value : 0;
+let target = top1Val > 500000 ? 5000000 : 100000; // 动态模拟目标
+echarts.init(document.getElementById('c18_gauge')).setOption({
+    title: commonTitle('🚀 行业天花板爆发指数 (破线率)'),
+    series: [{
+        type: 'gauge', progress: { show: true, width: 14 }, axisLine: { lineStyle: { width: 14 } },
+        detail: { valueAnimation: true, formatter: '{value}%', fontSize: 24, color: '#f59e0b' },
+        data: [{ value: Math.min(100, Math.round((top1Val / target) * 100)), name: '顶峰爆发率' }]
+    }]
+});
+
+// 19. 极坐标柱状图：价格带 SKU 库存密集度
+echarts.init(document.getElementById('c19_polar')).setOption({
+    title: commonTitle('🎯 价格区间生存密集度 (极坐标)'),
+    polar: { radius: [20, '70%'] },
+    radiusAxis: { max: 'dataMax' },
+    angleAxis: { type: 'category', data: d.price_bands.map(i=>i.name), startAngle: 75 },
+    series: [{ type: 'bar', data: d.price_bands.map(i=>i.sku_val), coordinateSystem: 'polar', itemStyle:{color:'#8b5cf6'} }]
+});
+
+// 20. 阶梯折线图：长尾效应降维分析
+echarts.init(document.getElementById('c20_stepLine')).setOption({
+    title: commonTitle('📉 尾部商品长尾降权效应 (Step Line)'), tooltip: { trigger: 'axis' },
+    xAxis: { data: d.bottom_revenue.map(i=>shortName(i.name)), axisLabel:{rotate:30} }, yAxis: { show: false },
+    series: [{ type: 'line', step: 'middle', data: d.bottom_revenue.map(i=>i.value), itemStyle:{color:'#ec4899'}, areaStyle:{ opacity:0.1 } }]
+});
+
+// 21. 旭日图：品牌门店下钻商品图谱
+echarts.init(document.getElementById('c21_sunburst')).setOption({
+    title: commonTitle('🔅 门店 -> 爆品 下钻生态圈 (旭日图)'),
+    series: { type: 'sunburst', data: d.sunburst_data, radius: [0, '85%'], itemStyle: { borderRadius: 4, borderColor: '#fff' }, label: { rotate: 'radial', fontSize: 10 } }
+});
+
+// 22. 平行坐标系：商品 3D 画像分析
+echarts.init(document.getElementById('c22_parallel')).setOption({
+    title: commonTitle('🧬 黄金分割线画像 (价格-销量-营收)'),
+    parallelAxis: [ {dim: 0, name: '价格'}, {dim: 1, name: '销量'}, {dim: 2, name: '营收(万)', nameLocation:'end'} ],
+    series: {
+        type: 'parallel', lineStyle: { width: 1, opacity: 0.5, color: '#14b8a6' },
+        data: d.scatter_data.slice(0, 40).map(i => [i.price, i.estimated_sales, Math.round(i.estimated_revenue/10000)])
+    }
+});
+        }
+    });
+},
+
+                startSpider() {
+                    axios.post(this.apiUrl + '/api/spider/start', this.spiderForm).then(res => {
+                        this.$message.success(res.data.msg);
+                        this.fetchSpiderList();
+                    });
+                },
+                fetchSpiderList() { axios.get(this.apiUrl+'/api/spider/list').then(res => this.spiderList = res.data.data); },
+                fetchGoodsList() {
+                    this.tableLoading = true;
+                    axios.get(`${this.apiUrl}/api/goods/list?page=${this.listQuery.page}&limit=${this.listQuery.limit}&keyword=${this.listQuery.keyword}`).then(res => {
+                        this.tableLoading = false;
+                        this.goodsList = res.data.data.items;
+                        this.listQuery.total = res.data.data.total;
+                    });
+                },
+                handlePageChange(val) { this.listQuery.page = val; this.fetchGoodsList(); },
+                handleSizeChange(val) { this.listQuery.limit = val; this.listQuery.page = 1; this.fetchGoodsList(); },
+                openDialog(type, row) {
+                    this.dialogType = type;
+                    this.formData = type === 'add' ? { id: null, keyword: '', sku_id: '', product_name: '', shop_name: '', price: 0, estimated_sales: 0 } : Object.assign({}, row);
+                    this.dialogVisible = true;
+                },
+                submitForm() {
+                    axios.post(this.apiUrl + (this.dialogType==='add'?'/api/goods/add':'/api/goods/update'), this.formData).then(res => {
+                        this.$message.success(res.data.msg);
+                        this.dialogVisible = false;
+                        this.fetchGoodsList();
+                        this.$notify({ title: '数据更新', message: '请去大屏查看最新的图表变化！', type: 'success' });
+                    });
+                },
+                handleDelete(id) {
+                    this.$confirm('删除会影响大屏图表结果，确认删除吗？', '警告').then(() => {
+                        axios.post(this.apiUrl + '/api/goods/delete/' + id).then(res => {
+                            this.$message.success(res.data.msg);
+                            this.fetchGoodsList();
+                        });
+                    });
+                }
+            }
+        })
+    </script>
+</body>
+</html>

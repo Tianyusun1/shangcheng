@@ -1,0 +1,13 @@
+----------------------------------------------------------------
+Wed Apr 22 15:53:59 CST 2026:
+Booting Derby version The Apache Software Foundation - Apache Derby - 10.14.2.0 - (1828579): instance a816c00e-019d-b42e-7fa9-000033a05218 
+on database directory C:\Users\Administrator\Desktop\京东hive\metastore_db with class loader org.apache.spark.sql.hive.client.IsolatedClientLoader$$anon$1@4c33fe8 
+Loaded from file:/E:/anaconda/envs/video/Lib/site-packages/pyspark/jars/derby-10.14.2.0.jar
+java.vendor=Oracle Corporation
+java.runtime.version=1.8.0_481-b10
+user.dir=C:\Users\Administrator\Desktop\京东hive
+os.name=Windows 11
+os.arch=amd64
+os.version=10.0
+derby.system.home=null
+Database Class Loader started - derby.database.classpath=''
